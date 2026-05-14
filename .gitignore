@@ -1,0 +1,5 @@
+.tools/
+*.iso
+*.bin
+*.o
+build/
