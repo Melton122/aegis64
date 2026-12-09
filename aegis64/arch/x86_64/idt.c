@@ -149,12 +149,20 @@ void idt_init(void)
     set_gate(32, isr32, 0);
     set_gate(33, isr33, 0);
 
+    /* High vectors for IPIs */
+    extern void isr240(void);
+    set_gate(240, isr240, 0);
+
     idt_desc.limit = sizeof(idt) - 1;
     idt_desc.base = (uint64_t)(uintptr_t)idt;
     __asm__ volatile ("lidt %0" : : "m"(idt_desc) : "memory");
 
     idt_register_irq_handler(32, timer_irq_handler);
     idt_register_irq_handler(33, keyboard_handler);
+
+    /* Register TLB shootdown IPI handler */
+    extern void tlb_ipi_handler(void);
+    idt_register_irq_handler(240, tlb_ipi_handler);
 
     printk("idt: loaded exception and irq gates\n");
 }

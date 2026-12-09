@@ -1,13 +1,30 @@
 ; smp_trampoline.asm
 ; This code is copied to 0x8000 and executed by APs when they wake up.
+;
+; Layout (must match C offsets in smp.c):
+;   offset  0- 3: pml4_ptr   (uint32_t)  -- C writes at +8
+;   offset  4- 7: reserved
+;   offset  8-15: ap_stack_ptr (uint64_t) -- C writes at +16
+;   offset 16-23: ap_entry_ptr (uint64_t) -- C writes at +24
+;   offset 24-31: padding
+;   offset 32+:   executable trampoline code
 
 [bits 16]
 [org 0x8000]
 DEFAULT ABS
 
-trampoline_start:
-    jmp real_start
+; === Parameter block (offsets 0-31) - C writes here ===
+    dd 0                    ; offset  0- 3: unused (C writes pml4 at +8)
+    dd 0                    ; offset  4- 7: unused
+pml4_ptr:
+    dd 0                    ; offset  8-11: PML4 physical address
+    dd 0                    ; offset 12-15: padding
+ap_stack_ptr:
+    dq 0                    ; offset 16-23: AP stack pointer
+ap_entry_ptr:
+    dq 0                    ; offset 24-31: AP entry function
 
+; === Executable trampoline code (offset 32+) ===
 real_start:
     cli
     cld
@@ -71,7 +88,7 @@ trampoline64:
 
     ; Set up stack for this AP (passed from C)
     mov rsp, [ap_stack_ptr]
-    
+
     ; Jump to C code
     mov rax, [ap_entry_ptr]
     jmp rax
@@ -93,9 +110,3 @@ gdt64:
 gdt64_ptr:
     dw $-gdt64-1
     dq gdt64
-
-trampoline_end:
-align 8
-    pml4_ptr:      dd 0
-    ap_stack_ptr:  dq 0
-    ap_entry_ptr:  dq 0

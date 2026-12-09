@@ -7,6 +7,7 @@
 #include <lib/string.h>
 #include <mm/pmm.h>
 #include <mm/slab.h>
+#include <mm/swap.h>
 #include <mm/vmm.h>
 
 static struct page_table *kernel_pml4;
@@ -421,22 +422,26 @@ int vmm_handle_page_fault(uint64_t addr, uint64_t error_code)
         struct vma *vma;
         list_for_each_entry(vma, &proc->vmas, node) {
             if (addr >= vma->start && addr < vma->end) {
-                /* Valid VMA fault! */
                 uint64_t page_addr = addr & ~(PAGE_SIZE - 1);
                 void *phys = pmm_alloc_page();
                 if (!phys) return -1;
-                
+
                 void *virt = phys_to_ptr((uintptr_t)phys);
                 memset(virt, 0, PAGE_SIZE);
-                
-                if (vma->file) {
+
+                if (vma->swapped) {
+                    /* Swap-in: restore page from swap device */
+                    if (swap_in(vma->swap_id, phys) < 0) {
+                        pmm_free_page(phys);
+                        return -1;
+                    }
+                    vma->swapped = 0;
+                } else if (vma->file) {
                     /* Lazy load from file */
                     uint64_t offset = page_addr - vma->start;
-                    (void)offset;
                     /* vfs_read would be called here */
-                    // vfs_read(vma->file, virt, PAGE_SIZE, vma->file_offset + offset);
                 }
-                
+
                 struct page_table *pml4 = (struct page_table *)phys_to_virt(vmm_read_cr3());
                 if (vmm_map_page_in(pml4, page_addr, (uint64_t)phys, vma->flags | PTE_USER) == 0) {
                     return 0;
@@ -519,5 +524,114 @@ void vmm_add_vma(struct process *proc, uint64_t start, uint64_t end, uint64_t fl
     vma->flags = flags;
     vma->file = file;
     vma->file_offset = offset;
+    vma->swap_id = 0;
+    vma->swapped = 0;
     list_add_tail(&vma->node, &proc->vmas);
+}
+
+int vmm_unmap_page_in(struct page_table *pml4, uint64_t virt)
+{
+    struct page_table *pdpt, *pd, *pt;
+    uint64_t entry;
+
+    spinlock_acquire(&vmm_lock);
+
+    entry = pml4->entries[pml4_index(virt)];
+    if (!(entry & PTE_PRESENT)) { spinlock_release(&vmm_lock); return 0; }
+    pdpt = entry_table(entry);
+
+    entry = pdpt->entries[pdpt_index(virt)];
+    if (!(entry & PTE_PRESENT)) { spinlock_release(&vmm_lock); return 0; }
+    pd = entry_table(entry);
+
+    entry = pd->entries[pd_index(virt)];
+    if (!(entry & PTE_PRESENT) || (entry & PTE_HUGE)) { spinlock_release(&vmm_lock); return -1; }
+    pt = entry_table(entry);
+
+    if (pt->entries[pt_index(virt)] & PTE_PRESENT) {
+        pt->entries[pt_index(virt)] = 0;
+        tlb_flush_single(virt);
+    }
+
+    spinlock_release(&vmm_lock);
+    return 0;
+}
+
+void *vmm_mmap(struct process *proc, uint64_t addr, uint64_t length,
+               uint64_t flags, struct file *file, uint64_t offset)
+{
+    if (addr == 0) {
+        /* Find free space */
+        addr = 0x100000000ULL; /* Start above 4GB */
+        struct vma *vma;
+        list_for_each_entry(vma, &proc->vmas, node) {
+            if (vma->end > addr) addr = vma->end;
+        }
+    }
+
+    /* Align to page boundary */
+    addr = addr & ~(PAGE_SIZE - 1);
+    length = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+
+    /* Create VMA */
+    uint64_t vma_flags = VMA_USER;
+    if (flags & VMA_WRITE) vma_flags |= VMA_WRITE;
+    if (flags & VMA_ANON) vma_flags |= VMA_ANON;
+    if (file) vma_flags |= VMA_SHARED;
+
+    vmm_add_vma(proc, addr, addr + length, vma_flags, file, offset);
+
+    /* For anonymous mappings, don't map yet (lazy) */
+    if (flags & VMA_ANON) {
+        return (void *)addr;
+    }
+
+    /* For file-backed mappings, map the first page eagerly */
+    if (file) {
+        void *phys = pmm_alloc_page();
+        if (!phys) return NULL;
+        memset(phys_to_ptr((uintptr_t)phys), 0, PAGE_SIZE);
+
+        /* vfs_read would be called here to fill the page */
+
+        vmm_map_page_in(proc->pml4, addr, (uint64_t)(uintptr_t)phys,
+                        PTE_USER | PTE_WRITABLE);
+    }
+
+    return (void *)addr;
+}
+
+int vmm_munmap(struct process *proc, uint64_t addr, uint64_t length)
+{
+    addr = addr & ~(PAGE_SIZE - 1);
+    length = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+
+    struct vma *vma;
+    list_for_each_entry(vma, &proc->vmas, node) {
+        if (addr >= vma->start && addr < vma->end) {
+            /* Found the VMA — unmap all pages in range */
+            for (uint64_t a = addr; a < addr + length && a < vma->end; a += PAGE_SIZE) {
+                uint64_t phys = vmm_get_phys(a);
+                if (phys != (uint64_t)-1) {
+                    vmm_unmap_page_in(proc->pml4, a);
+                    pmm_free_page((void *)(uintptr_t)phys);
+                }
+            }
+
+            /* Adjust VMA boundaries */
+            if (addr <= vma->start && addr + length >= vma->end) {
+                /* Unmap entire VMA */
+                list_del(&vma->node);
+                kfree(vma);
+            } else if (addr <= vma->start) {
+                vma->start = addr + length;
+            } else if (addr + length >= vma->end) {
+                vma->end = addr;
+            }
+
+            return 0;
+        }
+    }
+
+    return -1;
 }

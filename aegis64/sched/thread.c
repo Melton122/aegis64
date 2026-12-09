@@ -7,27 +7,41 @@
 #include <kernel/process.h>
 #include <sched/thread.h>
 #include <sched/sched.h>
+#include <arch/x86_64/apic.h>
 #include <arch/x86_64/tss.h>
 
 extern void context_switch(struct thread_context *old, struct thread_context *new);
 
+#define MAX_CPUS 32
 static struct kmem_cache *thread_cache;
 static uint32_t next_tid = 1;
-static struct thread *current_thread;
+static struct thread *percpu_current[MAX_CPUS];
+
+static struct thread *get_current(void)
+{
+    uint8_t id = apic_get_id();
+    if (id >= MAX_CPUS) id = 0;
+    return percpu_current[id];
+}
+
+static void set_current(struct thread *t)
+{
+    uint8_t id = apic_get_id();
+    if (id >= MAX_CPUS) id = 0;
+    percpu_current[id] = t;
+}
 
 static void thread_trampoline(void)
 {
-    thread_func_t func = (thread_func_t)(uintptr_t)current_thread->ctx.r12;
-    void *arg = (void *)(uintptr_t)current_thread->ctx.r13;
+    struct thread *cur = get_current();
+    thread_func_t func = (thread_func_t)(uintptr_t)cur->ctx.r12;
+    void *arg = (void *)(uintptr_t)cur->ctx.r13;
     func(arg);
     thread_exit();
 }
 
-void thread_init(void)
+static void create_idle_thread(int cpu_id)
 {
-    thread_cache = kmem_cache_create("thread", sizeof(struct thread), __alignof__(struct thread));
-    if (!thread_cache) panic("thread: failed to create cache");
-
     struct thread *t = kmem_cache_alloc(thread_cache);
     memset(t, 0, sizeof(*t));
     t->tid = 0;
@@ -35,9 +49,22 @@ void thread_init(void)
     t->state = THREAD_RUNNING;
     list_init(&t->node);
     list_init(&t->wait_node);
+    percpu_current[cpu_id] = t;
+}
 
-    current_thread = t;
+void thread_init(void)
+{
+    thread_cache = kmem_cache_create("thread", sizeof(struct thread), __alignof__(struct thread));
+    if (!thread_cache) panic("thread: failed to create cache");
+
+    create_idle_thread(0); /* BSP */
     printk("thread: initialized, idle tid=0\n");
+}
+
+void thread_init_ap(void)
+{
+    uint8_t id = apic_get_id();
+    create_idle_thread(id);
 }
 
 struct thread *thread_create(const char *name, thread_func_t func, void *arg)
@@ -72,12 +99,13 @@ struct thread *thread_create(const char *name, thread_func_t func, void *arg)
     return t;
 }
 
-struct thread *thread_current(void) { return current_thread; }
+struct thread *thread_current(void) { return get_current(); }
 
 void thread_exit(void)
 {
-    current_thread->state = THREAD_DEAD;
-    if (current_thread->process) current_thread->process->state = PROC_ZOMBIE;
+    struct thread *cur = get_current();
+    cur->state = THREAD_DEAD;
+    if (cur->process) cur->process->state = PROC_ZOMBIE;
     sched_schedule();
     panic("thread_exit: returned");
 }
@@ -87,14 +115,16 @@ void thread_yield(void) { sched_schedule(); }
 void thread_sleep(uint64_t ticks)
 {
     extern uint64_t timer_ticks(void);
-    current_thread->sleep_until = timer_ticks() + ticks;
-    current_thread->state = THREAD_SLEEPING;
+    struct thread *cur = get_current();
+    cur->sleep_until = timer_ticks() + ticks;
+    cur->state = THREAD_SLEEPING;
     sched_schedule();
 }
 
 void thread_block(void)
 {
-    current_thread->state = THREAD_SLEEPING; /* Using SLEEPING for blocked too */
+    struct thread *cur = get_current();
+    cur->state = THREAD_SLEEPING;
     sched_schedule();
 }
 
@@ -104,9 +134,9 @@ void thread_unblock(struct thread *t)
     sched_add(t);
 }
 
-void thread_set_current(struct thread *t) 
-{ 
-    current_thread = t; 
+void thread_set_current(struct thread *t)
+{
+    set_current(t);
     if (t->kernel_stack) {
         tss_set_rsp0((uintptr_t)t->kernel_stack + THREAD_STACK_SIZE);
     }

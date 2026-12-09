@@ -47,4 +47,7 @@ void pmm_page_ref(void *addr);
 void pmm_page_unref(void *addr);
 uint32_t pmm_page_get_ref(void *addr);
 
+/* Reserve a physical address range (mark as used in PMM) */
+void pmm_reserve(uint64_t base, uint64_t length);
+
 #endif

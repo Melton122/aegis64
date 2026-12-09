@@ -634,3 +634,19 @@ uint32_t pmm_page_get_ref(void *addr)
     if (pfn >= PMM_BITMAP_MAX_PAGES) return 0;
     return pmm_pages[pfn].ref_count;
 }
+
+void pmm_reserve(uint64_t base, uint64_t length)
+{
+    uint64_t start = align_down_u64(base, PAGE_SIZE);
+    uint64_t end = align_up_u64(base + length, PAGE_SIZE);
+
+    spinlock_acquire(&pmm_lock);
+    for (uint64_t addr = start; addr < end; addr += PAGE_SIZE) {
+        uint64_t pfn = addr >> PAGE_SHIFT;
+        if (pfn < PMM_BITMAP_MAX_PAGES) {
+            bitmap_set(pfn);
+            pmm_pages[pfn].free = 0;
+        }
+    }
+    spinlock_release(&pmm_lock);
+}

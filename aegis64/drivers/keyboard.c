@@ -29,6 +29,15 @@ void keyboard_init(void)
     printk("keyboard: driver initialized, IRQ1 routed to vector 33\n");
 }
 
+void keyboard_push_char(char c)
+{
+    uint32_t next_head = (kbd_head + 1) % KBD_BUFFER_SIZE;
+    if (next_head != kbd_tail) {
+        kbd_buffer[kbd_head] = c;
+        kbd_head = next_head;
+    }
+}
+
 void keyboard_handler(void)
 {
     uint8_t scancode = inb(KBD_DATA_PORT);
@@ -60,7 +69,15 @@ char keyboard_getc(void)
         thread_yield();
     }
 
-    
+    char c = kbd_buffer[kbd_tail];
+    kbd_tail = (kbd_tail + 1) % KBD_BUFFER_SIZE;
+    return c;
+}
+
+int keyboard_getc_nonblock(void)
+{
+    if (serial_has_data()) return serial_getc();
+    if (kbd_head == kbd_tail) return -1;
     char c = kbd_buffer[kbd_tail];
     kbd_tail = (kbd_tail + 1) % KBD_BUFFER_SIZE;
     return c;

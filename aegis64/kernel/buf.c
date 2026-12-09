@@ -70,11 +70,19 @@ struct buf *bread(struct block_device *dev, uint64_t block_no)
 
 void bwrite(struct buf *b)
 {
-    (void)b;
+    /* Find the block device by id */
+    extern struct block_device *block_get_by_id(uint32_t id);
+    struct block_device *dev = block_get_by_id(b->dev_id);
+    if (!dev) {
+        panic("bwrite: unknown device");
+    }
 
-    /* In a real OS, we'd find the device from dev_id. 
-       For now, we assume the user of bcache knows what they are doing. */
-    /* This is a simplification. */
+    if (dev->write_blocks(dev, b->block_no, 1, b->data) < 0) {
+        panic("bwrite: write error");
+    }
+
+    b->flags |= B_VALID;
+    b->flags &= ~B_DIRTY;
 }
 
 void brelse(struct buf *b)

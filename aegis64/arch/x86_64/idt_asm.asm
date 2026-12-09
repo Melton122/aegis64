@@ -54,6 +54,9 @@ ISR_NOERR 31
 ISR_NOERR 32
 ISR_NOERR 33
 
+; Generic ISR for high vectors (used for TLB shootdown IPI, etc.)
+ISR_NOERR 240
+
 isr_common:
     push r15
     push r14

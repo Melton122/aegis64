@@ -46,12 +46,14 @@ KERNEL_OBJS := \
     drivers/net/e1000.o \
     video/fb.o video/gfx.o video/wm.o video/term.o \
     drivers/input/mouse.o \
-    drivers/usb/uhci.o drivers/usb/usb.o drivers/usb/hid.o \
+    drivers/usb/uhci.o drivers/usb/usb.o drivers/usb/hid.o drivers/usb/storage.o \
     drivers/storage/nvme.o \
     drivers/audio/hda.o \
     kernel/pty.o kernel/tty.o \
     crypto/aes.o crypto/sha256.o \
-    fs/cache.o kernel/compat.o
+    fs/cache.o kernel/compat.o \
+    arch/x86_64/tlb.o \
+    net/socket.o
 
 USER_OBJS := \
     user/libc/syscall.o \
@@ -124,7 +126,7 @@ iso: aegis64.bin init.elf grub.cfg
 		$(GRUB_MKRESCUE) -o aegis64.iso iso; \
 	fi
 
-disk.img: init.elf ls.elf cat.elf dashboard.elf cc.elf cube3d.elf matrix.elf top.elf dmesg.elf sysinfo.elf install.elf
+disk.img: init.elf ls.elf cat.elf dashboard.elf cc.elf matrix.elf top.elf dmesg.elf sysinfo.elf install.elf
 	@command -v $(MFORMAT) >/dev/null 2>&1 || { echo "error: mtools is required for disk.img (missing $(MFORMAT)); install it with: sudo apt install mtools"; exit 127; }
 	@command -v $(MCOPY) >/dev/null 2>&1 || { echo "error: mtools is required for disk.img (missing $(MCOPY)); install it with: sudo apt install mtools"; exit 127; }
 	dd if=/dev/zero of=disk.img bs=1M count=64
@@ -134,7 +136,6 @@ disk.img: init.elf ls.elf cat.elf dashboard.elf cc.elf cube3d.elf matrix.elf top
 	$(MCOPY) -i disk.img cat.elf ::/CAT.ELF
 	$(MCOPY) -i disk.img dashboard.elf ::/DASH.ELF
 	$(MCOPY) -i disk.img cc.elf ::/CC.ELF
-	$(MCOPY) -i disk.img cube3d.elf ::/CUBE.ELF
 	$(MCOPY) -i disk.img matrix.elf ::/MATRIX.ELF
 	$(MCOPY) -i disk.img top.elf ::/TOP.ELF
 	$(MCOPY) -i disk.img dmesg.elf ::/DMESG.ELF

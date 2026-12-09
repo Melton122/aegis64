@@ -99,3 +99,10 @@ void mouse_init(void)
 int mouse_get_x(void) { return mouse_x; }
 int mouse_get_y(void) { return mouse_y; }
 uint8_t mouse_get_buttons(void) { return mouse_buttons; }
+
+void mouse_update_state(int dx, int dy, int buttons)
+{
+    mouse_x += dx;
+    mouse_y -= dy;
+    mouse_buttons = buttons & 0x07;
+}

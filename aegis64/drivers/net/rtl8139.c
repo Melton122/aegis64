@@ -1,5 +1,6 @@
 #include <arch/x86_64/io.h>
 #include <kernel/pci.h>
+#include <kernel/printk.h>
 #include <arch/x86_64/idt.h>
 #include <arch/x86_64/ioapic.h>
 #include <mm/pmm.h>

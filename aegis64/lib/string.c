@@ -90,6 +90,29 @@ int strcmp(const char *s1, const char *s2)
     return *(unsigned char *)s1 - *(unsigned char *)s2;
 }
 
+static void ks_put_hex(char **p, uint64_t n, int width, char pad)
+{
+    char tmp[16];
+    int i = 0;
+    const char *hex = "0123456789abcdef";
+    if (n == 0) { tmp[i++] = '0'; }
+    else { while (n) { tmp[i++] = hex[n & 0xF]; n >>= 4; } }
+    while (i < width) tmp[i++] = pad;
+    while (i--) *(*p)++ = tmp[i];
+}
+
+static void ks_put_dec(char **p, int64_t n, int width, char pad)
+{
+    if (n < 0) { *(*p)++ = '-'; n = -n; }
+    char tmp[20];
+    int i = 0;
+    uint64_t un = (uint64_t)n;
+    if (un == 0) { tmp[i++] = '0'; }
+    else { while (un) { tmp[i++] = '0' + un % 10; un /= 10; } }
+    while (i < width) tmp[i++] = pad;
+    while (i--) *(*p)++ = tmp[i];
+}
+
 int ksprintf(char *buf, const char *fmt, ...)
 {
     char *p = buf;
@@ -99,29 +122,70 @@ int ksprintf(char *buf, const char *fmt, ...)
     while (*fmt) {
         if (*fmt == '%') {
             fmt++;
+            int width = 0;
+            char pad = ' ';
+            if (*fmt == '0') { pad = '0'; fmt++; }
+            while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); fmt++; }
+
             if (*fmt == 's') {
                 char *s = __builtin_va_arg(args, char *);
                 while (*s) *p++ = *s++;
+            } else if (*fmt == 'd' || *fmt == 'i') {
+                ks_put_dec(&p, __builtin_va_arg(args, int), width, pad);
+            } else if (*fmt == 'x') {
+                ks_put_hex(&p, __builtin_va_arg(args, uint32_t), width, pad);
+            } else if (*fmt == 'p') {
+                *p++ = '0'; *p++ = 'x';
+                ks_put_hex(&p, __builtin_va_arg(args, uint64_t), 16, '0');
+            } else if (*fmt == 'c') {
+                *p++ = (char)__builtin_va_arg(args, int);
+            } else if (*fmt == '%') {
+                *p++ = '%';
+            }
+        } else {
+            *p++ = *fmt;
+        }
+        fmt++;
+    }
+    *p = '\0';
+    __builtin_va_end(args);
+    return p - buf;
+}
+
+int snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+    if (size == 0) return 0;
+    char *end = buf + size - 1;
+    char *p = buf;
+    __builtin_va_list args;
+    __builtin_va_start(args, fmt);
+
+    while (*fmt && p < end) {
+        if (*fmt == '%') {
+            fmt++;
+            if (*fmt == 's') {
+                char *s = __builtin_va_arg(args, char *);
+                while (*s && p < end) *p++ = *s++;
             } else if (*fmt == 'd') {
                 int n = __builtin_va_arg(args, int);
-                if (n == 0) { *p++ = '0'; }
+                if (n == 0) { if (p < end) *p++ = '0'; }
                 else {
-                    if (n < 0) { *p++ = '-'; n = -n; }
+                    if (n < 0) { if (p < end) *p++ = '-'; n = -n; }
                     char tmp[10]; int i = 0;
                     while (n) { tmp[i++] = (n % 10) + '0'; n /= 10; }
-                    while (i--) *p++ = tmp[i];
+                    while (i-- && p < end) *p++ = tmp[i];
                 }
             } else if (*fmt == 'x' || *fmt == 'p') {
                 uint64_t n;
                 if (*fmt == 'x') n = __builtin_va_arg(args, uint32_t);
                 else n = __builtin_va_arg(args, uint64_t);
-                
-                if (n == 0) { *p++ = '0'; }
+
+                if (n == 0) { if (p < end) *p++ = '0'; }
                 else {
                     char tmp[16]; int i = 0;
                     const char *hex = "0123456789abcdef";
                     while (n) { tmp[i++] = hex[n & 0xF]; n >>= 4; }
-                    while (i--) *p++ = tmp[i];
+                    while (i-- && p < end) *p++ = tmp[i];
                 }
             }
         } else {

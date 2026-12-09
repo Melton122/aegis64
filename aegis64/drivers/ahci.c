@@ -269,19 +269,32 @@ static void ahci_probe_port(volatile struct hba_mem *mem, int port_no)
     
     memset(drive, 0, sizeof(*drive));
     drive->port = port;
-    
+
     char name[8];
     strcpy(name, "ahci0");
     name[4] += port_no;
-    
+
     strcpy(drive->blk.name, name);
     drive->blk.block_size = 512;
-    /* We skip IDENTIFY to find total_blocks for simplicity and just set a fake large value or 0 */
-    drive->blk.total_blocks = 0xFFFFFFFF; 
     drive->blk.priv = drive;
     drive->blk.read_blocks = ahci_read;
     drive->blk.write_blocks = ahci_write;
-    
+
+    /* Send IDENTIFY DEVICE to get actual disk size */
+    uint8_t identify_buf[512];
+    memset(identify_buf, 0, sizeof(identify_buf));
+    int id_ret = ahci_io(drive, 0, 1, identify_buf, 0);
+    if (id_ret == 0) {
+        /* Words 60-61: total addressable sectors (28-bit LBA) */
+        uint32_t lba_lo = *(uint16_t *)(identify_buf + 120);
+        uint32_t lba_hi = *(uint16_t *)(identify_buf + 122);
+        drive->blk.total_blocks = ((uint64_t)lba_hi << 16) | lba_lo;
+        printk("ahci: %s capacity=%lu sectors\n", name, drive->blk.total_blocks);
+    } else {
+        drive->blk.total_blocks = 0;
+        printk("ahci: %s IDENTIFY failed, capacity unknown\n", name);
+    }
+
     block_register(&drive->blk);
 }
 

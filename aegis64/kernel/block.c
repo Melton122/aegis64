@@ -25,3 +25,13 @@ struct block_device *block_get(const char *name)
     }
     return NULL;
 }
+
+struct block_device *block_get_by_id(uint32_t id)
+{
+    for (int i = 0; i < num_devices; i++) {
+        if (devices[i]->id == id) {
+            return devices[i];
+        }
+    }
+    return NULL;
+}

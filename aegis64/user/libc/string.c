@@ -78,3 +78,12 @@ char *strchr(const char *s, int c)
     if (c == '\0') return (char *)s;
     return NULL;
 }
+
+char *strncat(char *dest, const char *src, size_t n)
+{
+    char *d = dest;
+    while (*d) d++;
+    while (n-- && *src) *d++ = *src++;
+    *d = '\0';
+    return dest;
+}

@@ -12,10 +12,16 @@ struct vfs_mount {
 static struct vfs_mount mounts[VFS_MOUNT_MAX];
 static uint32_t mount_count;
 
+/* Dentry cache */
+extern void vfs_cache_init(void);
+extern struct vfs_node *vfs_cache_lookup(const char *path);
+extern void vfs_cache_insert(const char *path, struct vfs_node *node);
+
 void vfs_init(void)
 {
     mount_count = 0;
     memset(mounts, 0, sizeof(mounts));
+    vfs_cache_init();
     printk("vfs: initialized\n");
 }
 
@@ -76,11 +82,18 @@ static struct vfs_node *find_mount(const char *path, const char **remainder)
 
 struct vfs_node *vfs_lookup(const char *path)
 {
+    /* Check dentry cache first */
+    struct vfs_node *cached = vfs_cache_lookup(path);
+    if (cached) return cached;
+
     const char *rest;
     struct vfs_node *node = find_mount(path, &rest);
 
     if (!node)
         return NULL;
+
+    /* Cache the mount root */
+    vfs_cache_insert(path, node);
 
     while (*rest) {
         char component[VFS_NAME_MAX];
@@ -95,7 +108,9 @@ struct vfs_node *vfs_lookup(const char *path)
         if (!node)
             return NULL;
 
-        /* Advance past this component */
+        /* Cache resolved path */
+        vfs_cache_insert(path, node);
+
         rest += len;
         while (*rest == '/') rest++;
     }

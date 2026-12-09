@@ -9,6 +9,7 @@
 #include <mm/vmm.h>
 #include <sched/sched.h>
 #include <sched/thread.h>
+#include <arch/x86_64/paging.h>
 
 static struct kmem_cache *process_cache;
 static uint32_t next_pid = 1;
@@ -131,7 +132,40 @@ struct process *process_create(const char *name, const void *elf_image, uint64_t
     if (!proc->main_thread) {
         printk("process: thread_create failed\n");
         kfree(td);
-        // TODO: clean up pml4/pages
+
+        /* Clean up user page tables and mapped pages */
+        for (int i = 0; i < 256; i++) {
+            uint64_t pml4e = proc->pml4->entries[i];
+            if (!(pml4e & PTE_PRESENT)) continue;
+
+            struct page_table *pdpt = (struct page_table *)phys_to_virt(pml4e & PTE_ADDR_MASK);
+            for (int j = 0; j < 512; j++) {
+                uint64_t pdpte = pdpt->entries[j];
+                if (!(pdpte & PTE_PRESENT)) continue;
+
+                struct page_table *pd = (struct page_table *)phys_to_virt(pdpte & PTE_ADDR_MASK);
+                for (int k = 0; k < 512; k++) {
+                    uint64_t pde = pd->entries[k];
+                    if (!(pde & PTE_PRESENT)) continue;
+                    if (pde & PTE_HUGE) {
+                        pmm_free_page((void *)(uintptr_t)(pde & PTE_ADDR_MASK));
+                        continue;
+                    }
+
+                    struct page_table *pt = (struct page_table *)phys_to_virt(pde & PTE_ADDR_MASK);
+                    for (int l = 0; l < 512; l++) {
+                        if (pt->entries[l] & PTE_PRESENT) {
+                            pmm_free_page((void *)(uintptr_t)(pt->entries[l] & PTE_ADDR_MASK));
+                        }
+                    }
+                    pmm_free_page((void *)(uintptr_t)(pde & PTE_ADDR_MASK));
+                }
+                pmm_free_page((void *)(uintptr_t)(pdpte & PTE_ADDR_MASK));
+            }
+            pmm_free_page((void *)(uintptr_t)(pml4e & PTE_ADDR_MASK));
+        }
+        pmm_free_page((void *)(uintptr_t)proc->pml4_phys);
+
         kmem_cache_free(process_cache, proc);
         return NULL;
     }
@@ -163,6 +197,11 @@ struct process *process_current(void)
     return t ? t->process : NULL;
 }
 
+struct process *process_get_list(void)
+{
+    return process_list;
+}
+
 void process_send_signal(struct process *proc, int signum)
 {
     if (signum >= NSIG) return;
@@ -178,14 +217,50 @@ void process_handle_signals(void)
     for (int i = 0; i < NSIG; i++) {
         if (proc->pending_signals & (1 << i)) {
             proc->pending_signals &= ~(1 << i);
-            
+
             if (proc->sig_handlers[i]) {
                 printk("process: pid %d calling handler for signal %d\n", proc->pid, i);
             } else {
                 if (i == SIGKILL || i == SIGTERM || i == SIGINT) {
                     printk("process: pid %d terminated by signal %d\n", proc->pid, i);
+                    proc->state = PROC_ZOMBIE;
+                    proc->exit_code = -i;
+                    thread_exit();
                 }
             }
         }
     }
+}
+
+/* File descriptor management */
+int process_fd_alloc(struct process *proc, int type, struct vfs_node *node, void *priv)
+{
+    if (!proc) return -1;
+
+    for (int i = 3; i < MAX_FD; i++) {
+        if (!proc->fds[i].used) {
+            proc->fds[i].used = 1;
+            proc->fds[i].type = type;
+            proc->fds[i].offset = 0;
+            proc->fds[i].node = node;
+            proc->fds[i].priv = priv;
+            return i;
+        }
+    }
+    return -1;
+}
+
+struct fd_entry *process_fd_get(struct process *proc, int fd)
+{
+    if (!proc || fd < 0 || fd >= MAX_FD) return NULL;
+    if (!proc->fds[fd].used) return NULL;
+    return &proc->fds[fd];
+}
+
+void process_fd_close(struct process *proc, int fd)
+{
+    if (!proc || fd < 0 || fd >= MAX_FD) return;
+    proc->fds[fd].used = 0;
+    proc->fds[fd].node = NULL;
+    proc->fds[fd].priv = NULL;
 }

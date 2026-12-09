@@ -50,6 +50,7 @@ struct thread {
 typedef void (*thread_func_t)(void *arg);
 
 void thread_init(void);
+void thread_init_ap(void);
 struct thread *thread_create(const char *name, thread_func_t func, void *arg);
 struct thread *thread_current(void);
 void thread_exit(void);
